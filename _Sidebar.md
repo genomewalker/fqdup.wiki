@@ -14,6 +14,8 @@
 
 - [fqdup extend](Extend)
 - [fqdup damage](Damage)
+- [fqdup derep_pairs](Derep-Pairs)
+- [fqdup derep](Derep)
 
 </details>
 
