@@ -4,7 +4,7 @@
 
 All benchmarks were run on sample `a88af16f35` — 25.8 M fastp-merged reads
 (from paired-end sequencing), mean read length ~91 bp, ancient DNA with
-`d_max_5 ≈ 0.099`, `lambda_5 ≈ 0.25`. Storage: NFS-mounted.
+`d_max_5 ≈ 0.193`, `lambda_5 ≈ 0.25`. Storage: NFS-mounted.
 
 ### Full pipeline: deduplication quality
 
@@ -65,30 +65,58 @@ Memory ≈ 40 bytes × N_unique_clusters
 The index size from our benchmark: 134 MB for 3.53 M unique clusters from
 5.58 M reads (38 bytes/unique cluster, consistent with the formula).
 
-### `fqdup derep` (with `--error-correct`)
+### `fqdup derep` (with error correction, default on)
 
-Error correction adds the `SeqArena` — a contiguous byte array storing the
-full sequence of every unique cluster:
+Error correction adds the `SeqArena` — a 2-bit packed array storing each base
+in 2 bits rather than 8, approximately 4× more compact than ASCII:
 
 ```
-Memory ≈ 40 bytes × N_unique    (Pass 1 index)
-       + L_avg bytes × N_unique  (SeqArena)
+Memory ≈ 40 bytes × N_unique              (Pass 1 index)
+       + 0.25 × L_avg bytes × N_unique    (SeqArena, 2-bit packed)
 ```
 
 | Unique clusters | Mean length | SeqArena |
 |----------------|------------|---------|
-| 3.5 M | 91 bp | ~320 MB |
-| 25 M | 65 bp | ~1.6 GB |
-| 100 M | 65 bp | ~6.5 GB |
+| 3.5 M | 91 bp | ~80 MB |
+| 25 M | 65 bp | ~410 MB |
+| 100 M | 65 bp | ~1.6 GB |
+| 260 M | 65 bp | ~4.2 GB |
 
-For a 25 M-pair library with 50% duplication (12.5 M unique) and
-`--error-correct` at 65 bp mean length:
+For a 25 M-pair library with 50% duplication (12.5 M unique) and default error
+correction at 65 bp mean length:
 
 ```
-Index:    40 × 12.5 M = 500 MB
-SeqArena: 65 × 12.5 M = 813 MB
-Total:   ~1.3 GB
+Index:    40 × 12.5 M        = 500 MB
+SeqArena: 0.25 × 65 × 12.5 M = ~203 MB
+Total:   ~700 MB
 ```
+
+Use `--no-error-correct` to skip Phase 3 entirely and avoid allocating the
+SeqArena. For most aDNA libraries the SeqArena is a small fraction of total
+memory — the index dominates.
+
+---
+
+## fqdup extend
+
+Benchmarked on DS4 — 198 M reads, 16 threads, dandycomp02fl:
+
+| Metric | Value |
+|--------|-------|
+| Reads extended | 50% |
+| Average extension | 3.82 / 3.83 bp per side |
+| Pass 1 (build) | 68 s |
+| Finalize | 19 s |
+| Pass 2 (extend + write) | 5:27 |
+| Total wall time | 6:56 |
+| Peak RSS | 41.3 GB |
+
+Memory breakdown: 6.7 B k-mer observations × 8 bytes during accumulation; after
+finalize 1.644 B distinct k-mers × 16 bytes = 26 GB; peak RSS 41 GB (k-mer store
++ read buffers + thread overhead).
+
+Comparison with Tadpole on the same DS4 dataset: Tadpole achieves 14.75%
+extension in ~5 min; `fqdup extend` achieves 50% in 7 min.
 
 ---
 
@@ -104,15 +132,14 @@ Deduplication is I/O-bound on network storage. On the NFS-mounted server:
 
 On local NVMe, throughput is higher and CPU becomes the bottleneck.
 
-### Decompression acceleration
+### Decompression and compression
 
-| Flag | Speedup | Requirement |
-|------|---------|-------------|
-| `--isal` | 3–5× decompression | Intel ISA-L library |
-| `--pigz` | 2–3× decompression | pigz in PATH |
+Decompression uses rapidgzip — a built-in parallel gzip decoder. It is always
+active and requires no flags. On `.gz` input it uses multiple threads
+automatically.
 
-Use `--isal` when reading `.gz` files from fast storage. Both flags affect
-decompression only; gzip output uses pigz automatically when available.
+Output compression uses bgzf (htslib) when `--threads > 1`, otherwise standard
+zlib gzip. No flags are required.
 
 ### Sort acceleration
 
@@ -141,9 +168,10 @@ For libraries above 400 M read pairs or 100 M unique clusters:
    `derep` on the smaller merged read output. The merged file after
    `derep_pairs` is typically 60–80% smaller.
 
-2. **I/O**: use `--isal` or `--pigz` and `--fast` for the sort step. Place
-   temp files on fast local storage with `-t /local/scratch`.
+2. **I/O**: use `--fast` for the sort step. Place temp files on fast local
+   storage with `-t /local/scratch`. Decompression uses rapidgzip automatically.
 
-3. **Error correction**: `--error-correct` is optional. For very large
-   datasets the SeqArena can be substantial; the quality gain (typically
-   < 0.2% additional merges) may not justify the memory cost.
+3. **Error correction**: on by default. For very large datasets with 260 M
+   unique clusters the 2-bit SeqArena adds ~4 GB; the quality gain (typically
+   < 0.2% additional merges) may not justify this for extremely large
+   libraries. Use `--no-error-correct` to skip it.

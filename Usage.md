@@ -2,9 +2,10 @@
 
 ## Prerequisites
 
-### Upstream steps (outside fqdup)
+### Upstream steps
 
-fqdup operates on reads that have been processed by two upstream tools:
+fqdup operates on reads that have been processed by one upstream tool, then
+extends them using its built-in assembler:
 
 **1. fastp merge** — collapse overlapping R1+R2 pairs into single sequences.
 Each merged read represents one complete ancient DNA molecule:
@@ -15,13 +16,15 @@ fastp --merge --merged_out merged.fq.gz \
       --disable_adapter_trimming  # (or with adapter trimming, as appropriate)
 ```
 
-**2. Tadpole** (BBTools) — extend each merged read from both ends using de Bruijn
-graph assembly. The extended reads serve as deduplication fingerprints; the
-original merged reads are kept as the actual output:
+**2. fqdup extend** — extend each merged read from both ends using the built-in
+de Bruijn graph assembler. The extended reads serve as deduplication fingerprints;
+the original merged reads are kept as the actual output:
 
 ```bash
-tadpole.sh in=merged.fq.gz out=extended.fq.gz mode=extend el=50 er=50
+fqdup extend -i merged.fq.gz -o extended.fq.gz
 ```
+
+See [[Extend]] for full options and algorithm details.
 
 ### Sort
 
@@ -40,13 +43,28 @@ Omit it if disk is limited.
 
 ## Full ancient DNA pipeline
 
-The typical workflow runs three commands in sequence.
+The typical workflow runs four commands in sequence.
 
-### Step 1 — sort
+### Step 1 — extend
+
+```bash
+fqdup extend -i merged.fq.gz -o extended.fq.gz
+```
+
+Extends each merged read outward from both ends using a 3-pass de Bruijn graph
+algorithm. Pass 0 estimates damage parameters; Pass 1 builds an oriented k-mer
+graph while masking damaged terminals; Pass 2 extends reads via multi-threaded
+anchor scan and unitig walk.
+
+Added bases receive quality `#` (Phred 2). Original bases keep their original
+quality. For large datasets (≥100 M reads) specify `--threads` to use all
+available cores.
+
+### Step 2 — sort
 
 Sort both files by read ID, as above.
 
-### Step 2 — paired structural deduplication
+### Step 3 — paired structural deduplication
 
 ```bash
 fqdup derep_pairs \
@@ -58,9 +76,9 @@ fqdup derep_pairs \
 ```
 
 `derep_pairs` reads both sorted files in lockstep and hashes the **extended**
-(Tadpole-assembled) read as the cluster fingerprint. Using the extended read
-reduces false collisions: two different molecules that happen to share a short
-merged sequence will typically diverge in the assembled extension.
+(`fqdup extend`-assembled) read as the cluster fingerprint. Using the extended
+read reduces false collisions: two different molecules that happen to share a
+short merged sequence will typically diverge in the assembled extension.
 
 The representative kept per cluster is the pair with the longest **merged**
 read — preserving the most original ancient DNA sequence. The `-c` flag writes
@@ -69,19 +87,23 @@ per-cluster statistics to a gzipped TSV.
 For a 25.8 M-pair library, this step typically finishes in about 25 seconds
 and reduces to around 5.6 M unique pairs.
 
-### Step 3 — single-file damage-aware deduplication
+### Step 4 — single-file damage-aware deduplication
 
 ```bash
 fqdup derep \
   -i nonext.deduped.fq.gz \
   -o nonext.final.fq.gz \
-  --damage-auto \
-  --error-correct \
   -c clusters_derep.tsv.gz
 ```
 
-`--damage-auto` triggers Pass 0, which scans all reads to estimate the ancient
-DNA damage parameters. These are logged before deduplication starts:
+PCR error correction is **on by default**. Damage-aware hashing is **off by
+default** — if you run DART or mapDamage on the fqdup output, enabling it would
+distort per-position damage frequencies (only the most-damaged representative is
+retained per cluster). Enable with `--damage-auto` only when accurate
+unique-molecule counting matters more than downstream damage estimation.
+
+When `--damage-auto` is given, Pass 0 scans all reads and logs the estimated
+damage parameters before deduplication starts:
 
 ```
 Pass 0: damage estimation — 5582073 reads processed (5582073 total)
@@ -95,24 +117,25 @@ Reads that differ only at masked terminal positions then hash identically and
 collapse into the same cluster — recovering pairs split by post-mortem
 deamination.
 
-`--error-correct` adds Phase 3 after Pass 1: any cluster with count ≤ 5 that
-differs from a high-count cluster (≥ 50× its count) by exactly one substitution
-outside the damage zone is absorbed as a PCR copying error.
+Phase 3 (PCR error correction) runs after Pass 1: any cluster with count ≤ 5
+that differs from a high-count cluster (≥ 50× its count) by exactly one
+substitution outside the damage zone is absorbed as a PCR copying error.
+C↔T and G↔A mismatches are never absorbed.
 
-On the same 5.6 M-read input, the full `--damage-auto --error-correct` run
-completes in about 33 seconds and reduces to roughly 3.5 M unique clusters.
+On the 5.6 M-read input with `--damage-auto` enabled, the full run completes
+in about 33 seconds and reduces to roughly 3.5 M unique clusters.
 
 ---
 
 ## Common invocations
 
-### Standard deduplication
+### Standard deduplication (non-aDNA)
 
-For non-ancient DNA, skip the damage and error-correction flags:
+For modern DNA, disable damage estimation and error correction explicitly:
 
 ```bash
 fqdup sort -i reads.fq.gz -o reads.sorted.fq.gz --max-memory 32G
-fqdup derep -i reads.sorted.fq.gz -o reads.deduped.fq.gz
+fqdup derep -i reads.sorted.fq.gz -o reads.deduped.fq.gz --no-damage --no-error-correct
 ```
 
 ### Structural deduplication only
@@ -153,6 +176,27 @@ fqdup derep       ... --no-revcomp
 
 ## All options
 
+### `fqdup extend`
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `-i FILE` | Input merged FASTQ (.gz or plain) | required |
+| `-o FILE` | Output extended FASTQ | required |
+| `-k N` | k-mer size (max 31) | 17 |
+| `--min-count N` | Minimum edge support to include a k-mer | 2 |
+| `--max-extend N` | Maximum bases added per side | 100 |
+| `--threads N` | Worker threads | all cores |
+| `--min-qual N` | Exclude bases below this Phred quality | 20 |
+| `--library-type TYPE` | Damage model library type: `auto`, `ds`, `ss` | auto |
+| `--no-damage` | Skip damage estimation; no masking | off |
+| `--mask-5 N` | Manually mask N bp at 5' end (skips Pass 0) | — |
+| `--mask-3 N` | Manually mask N bp at 3' end (skips Pass 0) | — |
+| `--mask-threshold F` | Excess damage threshold for terminal masking | 0.05 |
+| `--damage-sample N` | Estimate damage from first N reads only (0=all) | 500000 |
+
+Added bases receive quality `#` (Phred 2). Reads with no clean interior k-mers
+are written unchanged.
+
 ### `fqdup sort`
 
 | Flag | Description | Default |
@@ -170,11 +214,23 @@ fqdup derep       ... --no-revcomp
 | Flag | Description | Default |
 |------|-------------|---------|
 | `-n FILE` | Sorted merged (fastp) FASTQ | required |
-| `-e FILE` | Sorted Tadpole-extended FASTQ | required |
+| `-e FILE` | Sorted fqdup-extended FASTQ | required |
 | `-o-non FILE` | Output merged FASTQ (representatives) | required |
 | `-o-ext FILE` | Output extended FASTQ (representatives) | required |
 | `-c FILE` | Cluster statistics (gzipped TSV) | off |
 | `--no-revcomp` | Disable reverse-complement collapsing | off |
+
+### `fqdup damage`
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `-i FILE` | Input FASTQ (.gz or plain) | required |
+| `-p N` | Worker threads | all cores |
+| `--library-type auto\|ds\|ss` | Override library-type detection | auto |
+| `--mask-threshold FLOAT` | Mask positions where excess P(deam) > T | 0.05 |
+| `--tsv FILE` | Write per-position frequency table as TSV | — |
+
+See [[Damage]] for full output description and typical workflow.
 
 ### `fqdup derep`
 
@@ -185,7 +241,8 @@ fqdup derep       ... --no-revcomp
 | `-c FILE` | Cluster statistics (gzipped TSV) | off |
 | `--no-revcomp` | Disable reverse-complement collapsing | off |
 | `--damage-auto` | Estimate damage parameters from data (Pass 0) | off |
-| `--damage-dmax FLOAT` | d_max for both ends | — |
+| `--no-damage` | Explicitly disable damage estimation | **default** |
+| `--damage-dmax FLOAT` | d_max for both ends (manual model) | — |
 | `--damage-dmax5 FLOAT` | d_max for 5' end | — |
 | `--damage-dmax3 FLOAT` | d_max for 3' end | — |
 | `--damage-lambda FLOAT` | Decay constant for both ends | — |
@@ -196,7 +253,8 @@ fqdup derep       ... --no-revcomp
 | `--pcr-cycles INT` | PCR cycles; if omitted, D_eff is estimated from duplication ratio | 0 (auto) |
 | `--pcr-efficiency FLOAT` | Efficiency per cycle, 0–1 | 1.0 |
 | `--pcr-error-rate FLOAT` | Sub/base/doubling (Q5=5.3e-7, Taq=1.5e-4) | 5.3e-7 |
-| `--error-correct` | Enable Phase 3 PCR error correction | off |
+| `--error-correct` | Enable Phase 3 PCR error correction | **on** |
+| `--no-error-correct` | Disable Phase 3 PCR error correction | — |
 | `--errcor-ratio FLOAT` | count(parent)/count(child) threshold | 50.0 |
 | `--errcor-max-count INT` | Children must have count ≤ N | 5 |
 | `--errcor-bucket-cap INT` | Pair-key bucket size cap | 64 |

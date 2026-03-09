@@ -10,6 +10,14 @@
 </details>
 
 <details open>
+<summary>Subcommands</summary>
+
+- [fqdup extend](Extend)
+- [fqdup damage](Damage)
+
+</details>
+
+<details open>
 <summary>Concepts</summary>
 
 - [Algorithm](Algorithm)
