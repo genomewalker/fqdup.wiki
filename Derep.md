@@ -15,10 +15,11 @@ sources of false unique clusters specific to ancient DNA:
   cluster by a single interior substitution. Phase 3 absorbs these as PCR
   artefacts. See [[PCR-Error-Correction]].
 
-In the standard pipeline, `fqdup derep` receives the merged-read output of
-`fqdup derep_pairs` and handles any residual duplicates: reads whose extended
-fingerprints diverged slightly (keeping them through `derep_pairs`) but whose
-original merged sequences are identical.
+`fqdup derep` can be run directly on sorted merged reads or after
+`fqdup derep_pairs` in the full paired pipeline. When following `derep_pairs`,
+it handles residual duplicates: reads whose extended fingerprints diverged
+slightly (keeping them through `derep_pairs`) but whose original merged
+sequences are identical.
 
 ---
 
@@ -26,10 +27,10 @@ original merged sequences are identical.
 
 `fqdup derep` runs in up to four stages:
 
-**Pass 0: damage estimation** (only with `--damage-auto`)
+**Pass 0: damage estimation** (only with `--collapse-damage`)
 Scans all reads to fit an exponential decay model of terminal deamination
 (same model as [[Damage-Aware-Deduplication]]). Identifies which positions
-exceed the mask threshold. Skipped if `--no-damage` (default) or manual
+exceed the mask threshold. Skipped if `--collapse-damage` is not given (default), or manual
 parameters are supplied.
 
 **Pass 1: index construction**
@@ -40,11 +41,13 @@ reverse-complement reads land in the same cluster. The representative kept per
 cluster is the first occurrence.
 
 **Phase 3: PCR error correction**
-After Pass 1, a 3-way pigeonhole Hamming search identifies clusters with low
-count that differ from a high-count cluster by exactly one interior
-substitution. These are absorbed as PCR copying errors. C↔T and G↔A
-mismatches are never absorbed (indistinguishable from damage). Enabled by
-default; disable with `--no-error-correct`.
+After Pass 1, a 4-way pigeonhole Hamming search identifies clusters with low
+count that differ from a high-count cluster by one or two interior
+substitutions (H≤2). These are absorbed as PCR copying errors. C↔T, G↔A,
+G↔T, and C↔A mismatches are never absorbed (damage-consistent). H=2
+absorption requires both mismatches to be non-damage transversions and the
+child count to be ≤ `--errcor-max-h2-count` (default 2). Enabled by default;
+disable with `--no-error-correct`.
 
 **Pass 2: output**
 Streams reads again, writing one representative per cluster.
@@ -65,12 +68,11 @@ Optional:
   --no-revcomp         Disable reverse-complement collapsing (default: enabled)
 ```
 
-### Damage-aware hashing (default: off)
+### Damage variant collapsing (default: off)
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--damage-auto` | Estimate damage from data (Pass 0) | off |
-| `--no-damage` | Explicitly disable | **default** |
+| `--collapse-damage` | Estimate damage from data (Pass 0) | off |
 | `--damage-dmax FLOAT` | d_max for both ends (manual) | - |
 | `--damage-dmax5 FLOAT` | d_max for 5' end | - |
 | `--damage-dmax3 FLOAT` | d_max for 3' end | - |
@@ -82,7 +84,7 @@ Optional:
 | `--library-type auto\|ds\|ss` | Override library-type detection | auto |
 
 Run `fqdup damage -i FILE` first to inspect d_max and which positions would
-be masked before committing to `--damage-auto`. See [[Damage]].
+be masked before committing to `--collapse-damage`. See [[Damage]].
 
 ### PCR error correction (default: on)
 
@@ -90,20 +92,14 @@ be masked before committing to `--damage-auto`. See [[Damage]].
 |------|-------------|---------|
 | `--error-correct` | Enable Phase 3 | **default** |
 | `--no-error-correct` | Disable Phase 3 | - |
-| `--errcor-mode capture\|shotgun` | Error correction mode | shotgun |
-| `--errcor-ratio FLOAT` | count(parent)/count(child) threshold | 50.0 |
-| `--errcor-max-count INT` | Absorb only clusters with count ≤ N | 5 |
+| `--errcor-min-parent INT` | Min count to index as parent | 3 |
+| `--errcor-max-h2-count INT` | Max child count eligible for H=2 absorption | 2 |
+| `--errcor-snp-threshold FLOAT` | SNP veto: sig/parent_count threshold | 0.20 |
+| `--errcor-snp-min-count INT` | SNP veto: min absolute sig_count | 2 |
 | `--errcor-bucket-cap INT` | Pair-key bucket size cap | 64 |
-| `--pcr-cycles INT` | PCR cycles (0 = estimate from duplication ratio) | 0 |
+| `--pcr-cycles INT` | PCR cycles for D_eff log estimate | 0 (auto) |
 | `--pcr-efficiency FLOAT` | Amplification efficiency per cycle | 1.0 |
-| `--pcr-error-rate FLOAT` | Substitutions per base per doubling | 5.3e-7 |
-
-**Mode:**
-- `shotgun` (default), singleton clusters are protected by ratio test;
-  appropriate when true molecules may appear only once.
-- `capture`, singletons are always absorbed if a parent exists; appropriate
-  for deep-coverage capture libraries where singletons are almost always PCR
-  errors.
+| `--pcr-error-rate FLOAT` | Substitutions per base per doubling (log only) | 5.3e-7 |
 
 ---
 
@@ -134,10 +130,11 @@ On sample `a88af16f35`, 5.58 M reads in, 91 bp mean length,
 | Mode | Unique clusters | Wall time |
 |------|----------------|-----------|
 | Standard (exact hash, EC on) | 3,531,821 | ~22 s |
-| `--damage-auto` only | 3,511,607 | ~31 s |
-| `--damage-auto --error-correct` | 3,510,151 | ~33 s |
+| `--collapse-damage` only | 3,511,607 | ~31 s |
+| `--collapse-damage --error-correct` | 3,510,151 | ~33 s |
 
-Across 31 ancient DNA libraries (2.97 B reads total), `fqdup derep` absorbed
-a further 8.6% of reads beyond `fqdup derep_pairs`.
+Across 31 ancient DNA libraries (2.97 B reads total) run in the full paired
+pipeline, `fqdup derep` absorbed a further 8.6% of reads beyond what
+`fqdup derep_pairs` kept.
 
 See [[Performance]] for full benchmarks and memory usage.

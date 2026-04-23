@@ -4,9 +4,9 @@
 
 `fqdup damage` profiles ancient DNA deamination damage and computes the
 per-position mask that would be applied by `fqdup extend` and `fqdup derep
---damage-auto`. It is a standalone diagnostic command: run it before the
+--collapse-damage`. It is a standalone diagnostic command, run it before the
 full pipeline to inspect the damage profile, verify that library-type
-auto-detection is correct, and decide whether `--damage-auto` is warranted.
+auto-detection is correct, and decide whether `--collapse-damage` is warranted.
 
 ---
 
@@ -35,60 +35,34 @@ streams the FASTQ into batches of 8,192 sequences; N worker threads each
 own their own `SampleDamageProfile` (no locking). After all reads are
 processed, the per-thread profiles are merged and finalized in a single call.
 
-The profiling and finalization logic is provided by DART's
-[libdart-damage](https://github.com/genomewalker/libdart-damage). It
-measures six biological channels:
+The profiling and finalization logic is provided by
+[libtaph](https://github.com/genomewalker/libtaph). It measures
+four biological channels per position:
 
-| Channel | Signal | Role |
-|---------|--------|------|
-| A | C→T rate per position (T/(T+C) at 5′, A/(A+G) at 3′) | Primary deamination channel |
-| B | Stop codon conversion (CAA/CAG/CGA → TAA/TAG/TGA) at 5′ | Composition-independent C→T validator |
-| B₃′ | Stop codon conversion via G→A at 3′ (TGG → TAG/TGA) | Validates SS 3′ damage |
-| C | G→T transversions (8-oxoG) via stop codon uniformity | Distinguishes oxidation from deamination |
-| D | G→T / C→A direct transversion rates | Terminal/interior contrast for oxidative damage |
-| E | Purine enrichment at 5′ termini (depurination) | Independent fragmentation signal |
+- **5' C→T**, T/(T+C) at positions 0–14 from the 5' end
+- **3' G→A decay**, A/(A+G) at positions 0–14 from the 3' end
+- **3' G→A spike**, amplitude at 3' position 0 (ligation-site signal in SS libraries)
+- **3' C→T**, T/(T+C) at 3' positions 0–14 (SS-original reads only)
 
-Background rates are estimated from the middle third of reads (positions
-30 to L−30), consistent with DART and mapDamage2.
-
-### Multi-channel validation
-
-A key challenge in reference-free damage estimation is that elevated
-T/(T+C) at terminal positions can arise from real C→T deamination **or**
-from terminal composition bias that has nothing to do with damage. A single
-nucleotide-frequency channel cannot distinguish the two reliably.
-
-libdart-damage resolves this by fitting Channels A, its 5′ control channel,
-and Channel B **jointly** via `JointDamageModel`. The structure of the joint
-model is:
-
-- Genuine deamination elevates Channel A and Channel B but not the control channel.
-- A compositional terminal bias elevates Channel A and the control in parallel, but has no reason to elevate Channel B (which is driven by specific codon conversions, not by raw base composition).
-
-This is what makes `damage_validated` and `damage_artifact` programmatic:
-
-- `damage_validated = true`: the primary nucleotide signal is supported by the stop-codon channel; downstream tools treat the signal as real ancient DNA damage.
-- `damage_artifact = true`: Channel A shows terminal enrichment but the stop-codon channel is flat or inverted. The excess is more plausibly compositional, and `d_max_combined` is forced to zero so deduplication masks are not applied on a false positive.
+Background rates are estimated from the middle third of reads (consistent with
+DART and mapDamage2).
 
 ### Library-type detection
 
 A 7-model BIC competition determines whether the library is double-stranded
-(DS) or single-stranded (SS) — see [[Damage-Aware-Deduplication]] for the
-full classifier description.
+(DS) or single-stranded (SS, complement-only or original-strand). The models
+jointly evaluate which combination of channels explains the data better than
+the null (no damage). The winning model is reported along with individual BIC
+scores and channel amplitudes.
 
-An important output is the **UNKNOWN** library type. This is not an error:
-it means no model beat the null (no-damage baseline), which happens in
-genuinely low-damage or modern libraries where library type cannot be
-inferred from sequence alone. It is reported explicitly rather than
-defaulting to DS, so the user knows the call is uncertain.
+See [[Damage-Aware-Deduplication]] for a full description of the classifier.
 
 ### Mask computation
 
 After finalization, positions where the observed excess deamination rate
-exceeds `--mask-threshold` are flagged for masking. When `damage_artifact = true`,
-no masking is applied even if Channel A showed elevated terminal frequencies.
-The mask is reported in the human-readable output and, if `--tsv` is
-specified, in the per-position table.
+exceeds `--mask-threshold` are flagged for masking. The mask is reported in
+the human-readable output and, if `--tsv` is specified, in the per-position
+table.
 
 ---
 
@@ -111,7 +85,7 @@ Library: DS (auto-detected)
 
 5'-end   d_max=0.1928  lambda=0.246  bg=0.4872
 3'-end   d_max=0.0403  lambda=0.069  bg=0.5091
-combined d_max=0.1928  (source=5prime_only) [validated]
+combined d_max=0.1928  (source=5prime) [validated]
 
 Mask threshold: 0.05 → 1 position masked (pos 0)
 
@@ -125,15 +99,14 @@ pos  5'_CT   5'_GA   3'_GA
 
 Fields:
 
-- **Library**: DS, SS, or UNKNOWN; auto-detected or forced. Composition-bias warnings are printed if the read-end base composition makes library-type detection unreliable.
-- **BIC**: BIC scores for the null model (bias), DS, SS, and SS_full (unconstrained 4-channel model, diagnostic). Lower is better; `bias` is the zero-damage baseline.
-- **fit**: Amplitude and ΔBIC for each of the four biological classifier channels (ct5, ga3, ga0, ct3).
-- **terminal shift / z-score**: Observed minus background T/(T+C) or A/(A+G) at terminal positions; the z-score indicates significance.
-- **d_max / lambda / bg**: Exponential decay parameters for each end.
-- **combined d_max (source=…)**: Final asymmetry-aware `d_max_combined`. The `source` field records how it was derived: `average` (both ends valid, low asymmetry), `5prime_only`, `3prime_only`, `channel_b_structural`, `channel_b3_structural`, `min_asymmetry`, `max_ss_asymmetry`, or `none`.
-- **\[validated\] / \[ARTIFACT\]**: Multi-channel validation result. `[validated]` means Channels A and B agree; `[ARTIFACT]` means Channel A was contradicted by the stop-codon channel. No flag means the validation was indeterminate (Channel B underpowered).
-- **Mask threshold**: Which positions exceed the threshold and would be masked in `fqdup extend` / `fqdup derep --damage-auto`.
-- **Per-position table**: Observed T/(T+C) and A/(A+G) frequencies at each of the first 15 positions; `*` marks masked positions.
+- **Library**, DS or SS, auto-detected or forced. Composition-bias warnings are printed if the read-end base composition makes library-type detection unreliable.
+- **BIC**, BIC scores for the null model (bias), DS, SS, and SS-full (diagnostic). Higher means better fit.
+- **fit**, Amplitude and ΔBIC for each of the four biological channels.
+- **terminal shift / z-score**, Observed minus background T/(T+C) or A/(A+G) at the terminal positions; the z-score indicates significance.
+- **d_max / lambda / bg**, Exponential decay parameters for each end, and the combined d_max (the larger of the two, used as the aggregate damage indicator).
+- **\[validated\] / \[mixture\] / \[ARTIFACT\]**, Additional flags from the libtaph classifier. `[ARTIFACT]` signals the damage pattern is inconsistent with genuine ancient DNA.
+- **Mask threshold**, Which positions exceed the threshold and would be masked in `fqdup extend` / `fqdup derep --collapse-damage`.
+- **Per-position table**, Observed T/(T+C) and A/(A+G) frequencies at each of the first 15 positions; `*` marks masked positions.
 
 ### TSV output (`--tsv`)
 
@@ -151,7 +124,7 @@ pos	end5	freq5	end3	freq3	mask	cov5	cov3
 ## Typical workflow
 
 Run `fqdup damage` first to inspect the profile before committing to
-`--damage-auto`:
+`--collapse-damage`:
 
 ```bash
 fqdup damage -i merged.fq.gz --tsv damage_profile.tsv
@@ -159,17 +132,20 @@ fqdup damage -i merged.fq.gz --tsv damage_profile.tsv
 
 Then use the output to decide:
 
-1. **d_max_5 < 0.02 and d_max_3 < 0.02 or source=none**: no meaningful damage; skip `--damage-auto` in `fqdup derep` entirely.
+1. **d_max_5 < 0.02 and d_max_3 < 0.02**, no meaningful damage; skip
+   `--collapse-damage` in `fqdup derep` entirely.
 
-2. **Library type detected as UNKNOWN**: the library has no detectable damage signal. The call is reliable; skip `--damage-auto`.
+2. **Library type looks wrong**, override with `--library-type ds|ss` in
+   `fqdup damage` first to confirm, then pass the same flag to `fqdup extend`
+   and `fqdup derep`.
 
-3. **\[ARTIFACT\] flag shown**: Channel A fired but the stop-codon channel contradicted it. `d_max_combined` is 0; skip `--damage-auto`.
+3. **mask-threshold produces too many / too few masked positions**, adjust
+   `--mask-threshold` and re-run `fqdup damage` until the masked zone matches
+   the damage plot. Then pass the same threshold to `fqdup extend` and
+   `fqdup derep`.
 
-4. **Library type looks wrong**: override with `--library-type ds|ss` in `fqdup damage` first to confirm, then pass the same flag to `fqdup extend` and `fqdup derep`.
-
-5. **mask-threshold produces too many / too few masked positions**: adjust `--mask-threshold` and re-run until the masked zone matches the damage plot. Then pass the same threshold to `fqdup extend` and `fqdup derep`.
-
-6. **Supply manual parameters**: use the printed d_max and lambda values directly:
+4. **Supply manual parameters**, use the printed d_max and lambda values
+   directly:
 
 ```bash
 fqdup derep \

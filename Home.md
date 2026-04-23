@@ -1,6 +1,6 @@
 # fqdup
 
-FASTQ deduplication for paired-end ancient DNA libraries.
+FASTQ deduplication for ancient DNA libraries.
 
 ---
 
@@ -14,14 +14,14 @@ DNA, but ancient DNA has two properties that break this assumption.
 deaminate to uracil over time, producing C→T substitutions at the 5' end and
 G→A substitutions at the 3' end (the complement on the reverse strand). The
 rate is highest at the terminal positions and decays exponentially toward the
-interior. Two reads from the same original molecule may therefore differ at
-position 1, one carrying the original C, the other carrying a deaminated T -
-and an exact-match deduplicator counts them as distinct. The true unique molecule
-count is inflated.
+interior. Two reads from different original ancient molecules at the same genomic locus
+may therefore differ at position 1 — one molecule was deaminated at that site,
+the other was not — and an exact-match deduplicator counts them as distinct.
+The true unique molecule count is inflated.
 
 **PCR errors.** Library amplification introduces substitution errors at a low
 but nonzero rate (~10⁻⁷ per base per doubling for high-fidelity polymerases).
-A molecule amplified 30 cycles has thousands of copies; a single early copying
+A molecule amplified 30 cycles has ~10⁹ copies (2³⁰); a single early copying
 error propagates into a cluster of slightly-wrong copies. These clusters tend
 to have low read counts relative to the correct sequence, but they survive
 exact-match deduplication as apparent unique molecules.
@@ -41,8 +41,16 @@ source of false positives.
 observed deamination rate exceeds a threshold are replaced with a neutral byte.
 Two reads that differ only at a masked terminal position then produce the same
 hash and collapse into the same cluster. The mask is derived from the data
-itself (Pass 0) using the same exponential decay model as DART and mapDamage2.
-See [[Damage-Aware-Deduplication]].
+itself (Pass 0) by [libtaph](https://github.com/genomewalker/libtaph), which
+runs the same exponential decay model as DART and mapDamage2 together with a
+7-model BIC library-type classifier. fqdup consumes libtaph's finalized
+`SampleDamageProfile` and computes its own `mask_pos[]` from the finalized
+per-position frequencies and `--mask-threshold`; it does not re-implement the
+core terminal damage estimation or the library-type classifier. Length-stratified
+estimation and the context-aware C→T fit are available through libtaph and are
+exposed by the standalone `fqdup damage` subcommand, but the Pass 0 path used
+by `fqdup derep` and `fqdup extend` runs a single global fit. See
+[[Damage-Aware-Deduplication]].
 
 **PCR error correction.** After the deduplication index is built (Pass 1),
 Phase 3 identifies clusters with low read count that differ from a high-count
@@ -106,7 +114,7 @@ them on the original merged sequence.
 | [[Damage]] | fqdup damage: standalone damage profiler, inspect d_max, library type, mask positions |
 | [[Algorithm]] | Internal mechanics of sort, derep_pairs, and derep |
 | [[Damage-Aware-Deduplication]] | The deamination model, empirical masking, and symmetry |
-| [[PCR-Error-Correction]] | Phase 3: 3-way pigeonhole Hamming search |
+| [[PCR-Error-Correction]] | Phase 3: 4-way pigeonhole H≤2 Hamming search |
 | [[Performance]] | Benchmarks and memory usage |
 
 ---
@@ -131,7 +139,7 @@ fqdup derep_pairs \
   -o-ext  extended.deduped.fq.gz
 
 # Biological dedup: PCR error correction (on by default)
-# Add --damage-auto only if NOT running DART/mapDamage on this output
+# Add --collapse-damage only if NOT running DART/mapDamage on this output
 fqdup derep \
   -i merged.deduped.fq.gz \
   -o merged.final.fq.gz

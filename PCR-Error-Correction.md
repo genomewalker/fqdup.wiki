@@ -6,12 +6,12 @@ DNA deduplication: PCR copying errors. Post-mortem deamination is covered in
 handles terminal variation, Phase 3 handles interior variation. See [[Home]]
 for the full picture.
 
-In the standard pipeline, `derep` receives the **merged read output of
-`derep_pairs`**, reads that were collapsed from R1+R2 by fastp and then
-deduplicated against their `fqdup extend`-assembled counterparts. Most PCR
-duplicates have already been removed at that stage; `derep`'s Phase 3 targets
-the residual PCR errors that survived because they happened to produce divergent
-extensions (and were therefore treated as distinct pairs by `derep_pairs`).
+`derep` can be run directly on sorted merged reads or after `derep_pairs` in
+the full paired pipeline. When following `derep_pairs`, most PCR duplicates
+have already been removed; Phase 3 targets the residual errors that survived
+because they produced divergent extensions (and were therefore treated as
+distinct pairs by `derep_pairs`). When run directly, Phase 3 operates on the
+complete amplification depth.
 
 ---
 
@@ -37,47 +37,64 @@ cluster is almost never a distinct biological molecule.
 ## Approach
 
 Phase 3 runs entirely in memory on the deduplication index built during Pass 1
-- no additional file I/O. It classifies clusters as **parents** (count above
-`--errcor-max-count`, default 5) and **children** (count at or below that
-threshold). A child is absorbed into a parent when:
+— no additional file I/O. It classifies clusters as **parents** (count above
+`--errcor-min-parent`, default 3) and **children** (count at or below that
+threshold). For each child, Phase 3 finds all neighbours within Hamming
+distance ≤ 2 among parents and absorbs them unless the **SNP veto** fires.
 
-1. Their sequences differ by at most one substitution **outside** the damage zone
-2. The parent's count is at least `--errcor-ratio` × the child's count (default 50×)
-3. The single mismatch (if any) is **not** a damage-consistent substitution (see below)
+Two absorption paths:
 
----
+- **H=1**: any single non-damage interior substitution. Applies to all children
+  regardless of count.
+- **H=2**: two non-damage interior substitutions (both must be A↔T or C↔G
+  transversions). Only applies to children with count ≤ `--errcor-max-h2-count`
+  (default 2). This catches double-error reads from chimera formation, nick
+  translation, or clustered oxidative damage that escape H=1 detection.
 
-## Damage substitution protection
+The SNP veto protects a child when the mismatch appears recurrently across
+multiple reads at the same position in the same parent:
 
-The damage zone exclusion skips positions already flagged by the masking model,
-but sub-threshold positions still carry real C→T and G→A signal. And oxidative
-damage (8-oxoG, Channel C in DART) produces G→T transversions uniformly across
-the entire read, no position-based masking can protect those.
+```
+snp_veto = (sig_count ≥ --errcor-snp-min-count)
+        AND (sig_count / parent_count ≥ --errcor-snp-threshold)
+```
 
-Phase 3 therefore applies a substitution-type filter: a child is **never**
-absorbed if the single mismatch is associated with a known DNA damage mechanism,
-regardless of its position:
-
-| Substitution | Damage mechanism |
-|---|---|
-| C↔T | Ancient deamination (5′ C→T) |
-| G↔A | Ancient deamination (3′ G→A, complementary strand) |
-| G↔T | Oxidative 8-oxoG (uniform across read) |
-| C↔A | Oxidative 8-oxoG (complementary strand) |
-
-Only **A↔T** and **C↔G** mismatches, the two transversion pairs with no known
-DNA damage mechanism, are eligible for absorption. In practice this protects
-73% of what a naive Phase 3 would absorb on an ancient DNA library with
-d_max ≈ 0.10 (sample a88af16f35, see benchmarks below).
+`sig_count` is the weighted count of all child clusters carrying the same
+`(position, alt_base)` mismatch relative to this parent. For H=2 children the
+SNP veto is applied independently to both mismatch positions — the child is
+protected if either position has population support above the threshold.
 
 ---
 
-## PCR error model and adaptive thresholds
+## Damage-zone handling
+
+Phase 3 includes a special case for C↔T and G↔A mismatches at positions
+immediately adjacent to the damage zone (`--mask-threshold` edge). These
+positions are not masked (their excess deamination rate is below the threshold)
+but they still carry real ancient DNA signal. When `--collapse-damage` is active,
+such mismatches bypass the SNP veto and are always absorbed — they are treated
+as residual deamination artefacts rather than true SNPs.
+
+This bypass applies only to C↔T and G↔A at the damage-zone edge.
+
+G↔T and C↔A mismatches (consistent with 8-oxoG oxidative damage) are also
+unconditionally protected from absorption by `is_damage_sub` — they are never
+treated as PCR errors regardless of position, count, or whether
+`--collapse-damage` is active. Only A↔T and C↔G transversions can be absorbed
+by Phase 3.
+
+---
+
+## PCR error model (logging only)
+
+Phase 3 does not use the PCR error rate to gate absorption decisions; the SNP
+veto threshold alone determines whether a child is kept. The PCR model is used
+only to compute an expected error rate that is printed in the log, providing
+context for interpreting the number of absorptions.
 
 ### Error rate formula
 
-Following Potapov & Ong 2017, the total substitution error probability per
-base position over a full PCR run is:
+Following Potapov & Ong 2017:
 
 ```
 ε_total = φ × D_eff
@@ -89,9 +106,24 @@ where:
   E     = per-cycle efficiency (0–1; 1.0 = ideal doubling)
 ```
 
-The effective doublings formula follows directly from PCR kinetics: if each
-cycle amplifies a fraction E of molecules, after n cycles the copy number is
-(1+E)ⁿ, giving log₂((1+E)ⁿ) = n × log₂(1+E) effective doublings.
+**When `--pcr-cycles` is not given**, D_eff is estimated from the observed
+duplication ratio after Pass 1:
+
+```
+D_eff_estimated = log₂(total_reads / unique_reads)
+```
+
+This estimate is logged:
+
+```
+Phase 3: D_eff=2.21 estimated from duplication ratio 25000000/5600000
+  (use --pcr-cycles for explicit value)
+```
+
+**Caveat when running after `derep_pairs`:** most PCR duplicates are already
+removed before `derep` sees the data, so D_eff estimated here is much lower
+than the true library D_eff. This affects only the log message; absorption
+decisions are unaffected.
 
 ### Polymerase error rates (Potapov & Ong 2017)
 
@@ -107,180 +139,116 @@ All values from Table 3, Potapov & Ong (2017), DOI: 10.1371/journal.pone.0169774
 ### Thermocycling deamination
 
 A separate, polymerase-independent source of C→T changes during PCR is
-heat-induced cytosine deamination. Potapov & Ong (2017) measured this directly
-using mock thermocycling without polymerase and found approximately
-2.3×10⁻⁵ C→T events per base over 16 cycles, i.e. roughly **1.4×10⁻⁶ per
-base per cycle**, of which ~97% were C→T transitions. Because these arise from
-heat damage rather than polymerase misincorporation, they are biologically
-indistinguishable from ancient deamination and are correctly protected by the
-damage substitution filter (C↔T → not absorbed).
-
-### Adaptive child ceiling
-
-The static `--errcor-max-count 5` is calibrated for parents with
-~10,000 reads. For a parent with count P, the expected count of a cluster
-arising from a specific PCR error (a particular 1-substitution variant) is,
-under the equal-rates substitution model:
-
-```
-E[count_child] = P × φ × D_eff / 3
-```
-
-The /3 term reflects the equal-rates assumption: at any given base, each of
-the three alternative bases is equally likely to be substituted in (Potapov &
-Ong 2017 note that true substitution spectra show transition/transversion bias,
-so this is a first-order approximation). When `--pcr-cycles` is specified,
-fqdup computes this per parent and raises the effective child ceiling
-accordingly:
-
-```
-effective_max(P) = max(--errcor-max-count, ⌈P × φ × D_eff / 3⌉)
-```
-
-The global pre-filter (for efficiency) uses the observed maximum parent count.
-
-**When `--pcr-cycles` is not given**, fqdup estimates D_eff automatically from the
-observed duplication ratio after Pass 1:
-
-```
-D_eff_estimated = log₂(total_reads / unique_reads)
-```
-
-This follows directly from PCR kinetics: mean copies per starting molecule after n
-cycles with efficiency E is (1+E)ⁿ, so total/unique ≈ (1+E)ⁿ and
-D_eff = log₂((1+E)ⁿ) = log₂(total/unique). The estimate is logged:
-
-```
-Phase 3: D_eff=2.21 estimated from duplication ratio 25000000/5600000
-  (use --pcr-cycles for explicit value)
-```
-
-**Caveat when running after `derep_pairs`:** most PCR duplicates are already
-removed before `derep` sees the data. The residual duplication that remains
-comes from PCR copies whose `fqdup extend` assemblies diverged slightly -
-`derep_pairs` treated them as distinct molecules; `derep` collapses them on the original
-merged sequence. Because most amplification has already been collapsed, D_eff
-estimated here is much lower than the true PCR D_eff, making the adaptive
-ceiling conservative. For typical aDNA libraries this does not matter, parent
-counts are low enough that the static `--errcor-max-count` dominates regardless.
-For mitochondrial-enriched or high-depth modern libraries, supply `--pcr-cycles`
-explicitly for an accurate adaptive ceiling.
-
-**Example (Q5, 30 cycles, E=1.0):**
-
-| Parent count | E[count_child] | effective_max |
-|---|---|---|
-| 1,000 | 0.005 | 5 (static) |
-| 10,000 | 0.053 | 5 (static) |
-| 100,000 | 0.53 | 5 (static) |
-| 1,000,000 | 5.3 | 6 |
-| 10,000,000 | 53 | 53 |
-
-For ancient DNA libraries, parent counts rarely exceed 10,000 per cluster, so
-the static threshold dominates. For mitochondrial DNA or highly amplified
-modern libraries, `--pcr-cycles` becomes important.
+heat-induced cytosine deamination. Potapov & Ong (2017) measured approximately
+2.3×10⁻⁵ C→T events per base over 16 cycles (~1.4×10⁻⁶ per base per cycle,
+~97% C→T transitions). These are biologically indistinguishable from ancient
+deamination; the damage-zone bypass (see above) handles them at the terminal
+positions where they concentrate.
 
 ---
 
-## The 3-way pigeonhole algorithm
+## The 4-way pigeonhole algorithm
 
-Finding all pairs of sequences that differ by at most one substitution is
+Finding all pairs of sequences that differ by at most two substitutions is
 O(n²) with naive pairwise comparison. Phase 3 uses a pigeonhole argument to
 reduce this to effectively O(n).
 
 ### Principle
 
-Divide the interior region into three equal parts. If two sequences of the same
-length differ by **exactly one** substitution, that substitution falls in one
-of the three parts, so the other two parts must be identical. Three hash
-indexes, each covering a different pair of parts, are sufficient to find every
-Hamming-distance-1 neighbour:
+Divide the interior region into four equal parts. If two sequences of the same
+length differ by **at most two** substitutions, at most two parts contain
+mismatches, so at least two parts are identical. Index all C(4,2) = 6 pair
+combinations of parts — one of the six pair-keys must fire:
 
 ```
-interior: [─── part 0 ─── | ─── part 1 ─── | ─── part 2 ───]
+interior: [─ part 0 ─ | ─ part 1 ─ | ─ part 2 ─ | ─ part 3 ─]
 
-mismatch in part 0 → parts 1 and 2 identical → detected by index (1,2)
-mismatch in part 1 → parts 0 and 2 identical → detected by index (0,2)
-mismatch in part 2 → parts 0 and 1 identical → detected by index (0,1)
-exact match (H=0)  → all three indexes fire
+H=1: mismatch in part k → the other 3 parts all match → 3 pair-keys fire
+H=2: mismatches in parts j,k → the other 2 parts match → index (j̄,k̄) fires
+H=0: all 6 pair-keys fire
 ```
 
-### Worked example
+The 6 indexes cover all pairs: (0,1), (0,2), (0,3), (1,2), (1,3), (2,3).
 
-Interior (15 bp):
+### Worked example — H=2
 
-```
-Position:  0  1  2  3  4  |  5  6  7  8  9  | 10 11 12 13 14
-Parent:    A  C  G  A  A  |  C  G  A  A  C  |  G  A  A  T  G
-Child:     A  C  G  A  A  |  C  G  T  A  C  |  G  A  A  T  G
-                                    ^ mismatch at pos 7 (A→T, part 1)
-```
-
-Hash the three parts:
+Interior (20 bp):
 
 ```
-Parent:  h0 = hash(ACGAA)   h1 = hash(CGAAC)   h2 = hash(GAATG)
-Child:   h0 = hash(ACGAA)   h1 = hash(CGTAC)   h2 = hash(GAATG)
-              ↑ same              ↑ different        ↑ same
+Position:  0  1  2  3  4 | 5  6  7  8  9 | 10 11 12 13 14 | 15 16 17 18 19
+Parent:    A  C  G  A  A | C  G  A  A  C |  G  A  A  T  G |  C  T  A  G  C
+Child:     A  C  G  A  A | C  G  T  A  C |  G  A  A  T  G |  C  T  A  G  C
+                                   ^ pos 7 (A→T)     part 2 and 3 identical
 ```
 
-The pair-key `(h0, h2)` is identical for parent and child, index (0,2) fires.
-The candidate is retrieved and the exact Hamming check confirms one mismatch.
-A→T is not a damage substitution, so the child is absorbed.
+Wait — one mismatch, so H=1 path fires via any of the 3 pair-keys that
+exclude part 1. For a true H=2 example:
 
-If the mismatch were C→T instead (e.g. position 9: C→T), the same index would
-fire, but `is_damage_sub('C','T')` returns true and the child is **kept**.
+```
+Child2:    A  C  G  A  A | C  G  T  A  C |  G  A  A  T  G |  C  T  G  G  C
+                                   ^ pos 7 (A→T)              ^ pos 17 (A→G)
+           part 0 same      part 1 differs   part 2 same       part 3 differs
+```
+
+Parts 0 and 2 are identical → pair-key index (0,2) fires → candidate retrieved
+→ Hamming check finds 2 mismatches → both are A↔T / A↔G (xr=3 transversions,
+non-damage) → child2 count ≤ max_h2_count → absorbed.
 
 ### Complexity
 
-Building the three indexes is O(n_parents). Each child queries three buckets -
-O(1) per bucket under the assumption of few collisions. The full character-level
-Hamming check runs only on the small set of candidates returned per child. In
-practice Phase 3 completes in 1–3 seconds for 5M sequences.
+Building the 6 indexes is O(n_parents). Each child queries 12 buckets (6 pair
+combinations × 2 orientations) — O(1) per bucket. The exact Hamming check runs
+only on the small candidate set. In practice Phase 3 completes in 1–3 seconds
+for 5 M sequences.
 
 ---
 
 ## Parameters
 
-`--errcor-ratio` (default 50) controls how large the count gap must be. A ratio
-of 50 means a count=1 child needs a count≥50 parent. Raise it (100–200) if
-your library contains genuine rare variants at low coverage, such as in
-single-cell or low-input sequencing.
+`--errcor-min-parent INT` (default 3) — sequences with count above this are
+indexed as parents and treated as potential absorption targets. Sequences with
+count at or below this are children (candidate PCR errors). Raise this if your
+library contains genuine low-count molecules (e.g. single-cell, UMI-tagged).
 
-`--errcor-max-count` (default 5) sets the static child ceiling. This is always
-a hard lower bound; with `--pcr-cycles` the effective ceiling may be higher for
-large parents (see adaptive thresholds above).
+`--errcor-snp-threshold FLOAT` (default 0.20) — SNP veto ratio: if the
+weighted count of reads carrying the same `(position, alt_base)` mismatch
+relative to the parent is at least this fraction of the parent count, the child
+is protected as a potential true SNP. Lower values absorb more aggressively;
+raise to 0.30–0.50 for libraries with genuine heterozygosity or rare variants.
 
-`--errcor-bucket-cap` (default 64) prevents low-complexity regions, poly-A
-stretches, microsatellites, from producing enormous bucket collisions in the
+`--errcor-snp-min-count INT` (default 2) — minimum absolute `sig_count`
+required for the SNP veto to fire. Raise to 3–5 for libraries where genuine
+rare variants are expected at low absolute count.
+
+`--errcor-max-h2-count INT` (default 2) — H=2 absorption (double-error reads)
+is only attempted for children with read count ≤ this value. The expected count
+of a genuine double-PCR-error is ~φ² × D_eff² × parent_count, which is
+astronomically small; a read appearing 3+ times at H=2 from a parent is almost
+certainly a real variant, chimera at elevated frequency, or genuine molecule.
+
+`--errcor-bucket-cap INT` (default 64) — prevents low-complexity regions
+(poly-A, microsatellites) from producing enormous bucket collisions in the
 pair-hash index.
 
-`--pcr-cycles`, `--pcr-efficiency`, `--pcr-error-rate` (default Q5: 5.3e-7)
-enable adaptive thresholds. Without `--pcr-cycles`, the PCR model is used only
-for the expected-mismatch log line; the static `--errcor-max-count` applies.
+`--pcr-error-rate FLOAT` (default Q5: 5.3e-7), `--pcr-cycles INT`,
+`--pcr-efficiency FLOAT` — parameterise the PCR error model used for the
+logged D_eff estimate. These values do not affect absorption decisions.
 
 ---
 
 ## Benchmarks
 
-### Damage filter: single library
+### Single library
 
-Sample `a88af16f35` (5.58 M reads input to `derep`, 91 bp mean length, Q5 library):
-
-| Mode | Absorbed | Output sequences |
-|------|----------|-----------------|
-| `--error-correct` (naive, no damage protection) | 5,335 | 3,506,272 |
-| `--error-correct` (with damage substitution filter) | 1,456 | 3,510,151 |
-
-73% of what the naive version absorbed were C↔T or G↔A, real damage signal,
-not PCR errors. The 1,456 absorptions are A↔T and C↔G transversions only.
+Sample `a88af16f35` (5.58 M reads input to `derep`, 91 bp mean length, Q5 library,
+post-`derep_pairs`):
 
 Phase 3 adds approximately 2 seconds to a 31-second `derep` run. It operates
 entirely in memory on the index built during Pass 1.
 
 ### Batch run: 31 ancient DNA libraries
 
-All libraries processed with `--damage-auto --error-correct`, Q5 defaults
+All libraries processed with `--collapse-damage --error-correct`, Q5 defaults
 (φ = 5.3×10⁻⁷), D_eff estimated automatically from duplication ratio.
 
 **Input is post-`derep_pairs`** (`*.derep.non.fq.gz`): fastp-merged reads whose

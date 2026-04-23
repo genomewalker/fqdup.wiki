@@ -28,11 +28,16 @@ Key properties of the graph:
 - **Minimum count filter**: k-mers with edge support below `--min-count`
   (default 2) are discarded after counting.
 - **KMC3-in-RAM approach**: k-mer observations are accumulated in sharded
-  append buffers, then sorted and reduced in place. On DS4 (198 M reads):
-  6.7 B observations × 8 bytes demand-paged during accumulation; after
-  finalize: 1.644 B distinct k-mers × 16 bytes = 26 GB. Peak RSS 41 GB.
+  append buffers, then sorted and reduced in place. Sorting uses an LSB
+  radix sort (8-bit digits, ceil((2k+7)/8) passes) — 3–5× faster than
+  `std::sort` for large uint64_t arrays where memory bandwidth dominates.
+  On DS4 (198 M reads): 6.7 B observations × 8 bytes demand-paged during
+  accumulation; after finalize: 1.644 B distinct k-mers × 16 bytes = 26 GB.
+  Peak RSS 41 GB.
 - **Per-shard prefix index**: 2^12 bucket directory reduces binary search
-  depth from 19 to 7 during Pass 2 lookups.
+  depth from 19 to 7 during Pass 2 lookups (default). BBHash MPHF lookup
+  is available via `--bbhash` but is slower for typical dataset sizes due
+  to cache-miss overhead; use it only when RAM is critically constrained.
 
 **Pass 2: extension and output.** Extends each read via a 3-stage pipeline:
 reader → work queue → N worker threads → done queue → writer with reorder
@@ -113,11 +118,11 @@ duplication, that is about 5.6 M entries, roughly 220 MB.
 
 ## fqdup derep
 
-`derep` takes a single sorted FASTQ, in the standard pipeline, the merged
-read output of `derep_pairs`, and runs up to four phases depending on which
-options are active.
+`derep` takes a single sorted FASTQ (either directly from `fqdup sort` or
+the merged-read output of `derep_pairs`) and runs up to four phases depending
+on which options are active.
 
-**Pass 0** (with `--damage-auto`) scans all reads to estimate the ancient DNA
+**Pass 0** (with `--collapse-damage`) scans all reads to estimate the ancient DNA
 damage model. It measures the T/(T+C) frequency at each of the first 15 5'-end
 positions and the A/(A+G) frequency at the corresponding 3'-end positions.
 Background rates come from the middle third of each read. A coverage-weighted
@@ -140,7 +145,7 @@ error correction is on by default).
 **Phase 3** (PCR error correction, on by default) runs entirely in memory on the index. It
 finds child clusters (count ≤ 5) that differ from a parent cluster (count ≥ 50×
 the child's) by exactly one interior substitution and marks them as PCR errors.
-See [[PCR-Error-Correction]] for how the 3-way pigeonhole search works.
+See [[PCR-Error-Correction]] for how the 4-way pigeonhole H≤2 search works.
 
 **Pass 2** streams the input again and writes each read whose record position
 is the representative of a non-absorbed cluster.
