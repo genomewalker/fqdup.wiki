@@ -44,8 +44,31 @@ four biological channels per position:
 - **3' G→A spike**, amplitude at 3' position 0 (ligation-site signal in SS libraries)
 - **3' C→T**, T/(T+C) at 3' positions 0–14 (SS-original reads only)
 
-Background rates are estimated from the middle third of reads (consistent with
-DART and mapDamage2).
+Background rates are **tail-anchored**: estimated from positions 20..49 of
+the terminal accumulator (denom ≥ 100), where the exponential damage
+component has decayed by 1–2 orders of magnitude. This avoids the bias of a
+global-mean baseline, which leaks deamination signal into `b` and collapses
+`d_max` in damaged libraries.
+
+Alongside `d_max` libtaph reports a per-channel **area-excess** statistic
+(sum of `rate − bg` over the first 10 positions) and a likelihood-ratio
+score against the bg-only null. These are non-parametric companions used by
+the classifier when the exponential fit is noisy.
+
+### Paired-end mode
+
+When `fqdup damage` is given `-1/-2`, the profiler runs in native PE mode:
+`R1[i]` maps to top-strand 5'-end position `i` and the complement of `R2[i]`
+maps to top-strand 3'-end position `i` of the **same fragment**. Running SE
+on each mate separately would attribute R2's 5'-end signal to a non-existent
+second 5' damage process and would pollute ct5 with bottom-strand G→A.
+
+Pairs whose insert length is shorter than the read length read into the
+sequencing adapter; their bases would otherwise imprint adapter composition
+onto the terminal channels (the failure mode that produced the
+`LV7001884491` v8 SS_orig misclassification of a DS library). libtaph
+detects short-insert pairs by R1/R2 overlap (15 bp window, ≤3 mismatches)
+and skips them. The skip count is reported as `pe_short_insert_skipped`.
 
 ### Library-type detection
 
@@ -184,3 +207,45 @@ fqdup derep \
 ```
 
 This skips Pass 0 in `fqdup derep` and uses the pre-computed parameters.
+
+---
+
+## Oxidative damage channels (F, G, H)
+
+`fqdup profile --json` reports three additional oxidative channels via
+libtaph's `complement_asymmetry` block. These are distinct from the
+deamination-based Channel A and the 8-oxoG uniformity check (Channel C/D):
+
+| Channel | Substitution | Chemistry | Key JSON field |
+|---------|-------------|-----------|----------------|
+| F | C→A | 8-oxoG on the opposite strand read as C→A | `channel_f_z` |
+| G | C→G | Further-oxidized guanine products (Gh, Sp) | `channel_g_z` |
+| H | A→T | Empirical terminal A→T enrichment (mechanism uncertain) | `channel_h_z`, `channel_h_z_p2plus` |
+
+Each channel computes a **binomial z-score** comparing the terminal
+trinucleotide-context rate (positions 0–4) to a far-interior baseline
+(pos ≥ 30; mid-read fallback). Detection threshold: `z > 3.0` (one-sided; depletion is not a damage signal).
+
+### Channel H detection note
+
+Channel H provides two scores:
+
+- `channel_h_z` — full terminal window (positions p0–4, where p0 = 1 if a
+  position-0 composition artifact is flagged, else 0).
+- `channel_h_z_p2plus` — restricted to positions 2–4 only; more robust
+  because position 0 carries a lower background A→T rate that dilutes the
+  signal when included.
+
+Detection fires when **either** score exceeds the threshold.
+
+### Interpreting F/G/H in context
+
+Genuine ancient oxidative damage typically co-elevates all three channels.
+A pattern of F+/G+ with H near zero is more consistent with GC-rich
+bacterial contamination (e.g. *Burkholderia*, *Pseudomonas*) driving
+trinucleotide composition asymmetry: high-GC reads carry a higher density
+of C-context trinucleotides at read termini relative to the interior,
+inflating z-scores for channels F and G without affecting A/T-context
+channel H. Extraction negative controls showing this pattern should be
+checked for known lab contaminant taxa before interpreting F/G elevation
+as oxidative aDNA signal.
