@@ -263,3 +263,4 @@ See [[Damage]] for full output description and typical workflow.
 | `--errcor-snp-threshold FLOAT` | SNP veto: sig/parent_count threshold | 0.20 |
 | `--errcor-snp-min-count INT` | SNP veto: min absolute sig_count | 2 |
 | `--errcor-bucket-cap INT` | Pair-key bucket size cap | 64 |
+| `--protect-transversions` | Protect A↔T / C↔G (Channels H/G) from absorption | off |
