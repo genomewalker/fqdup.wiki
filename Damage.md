@@ -353,3 +353,80 @@ inflating z-scores for channels F and G without affecting A/T-context
 channel H. Extraction negative controls showing this pattern should be
 checked for known lab contaminant taxa before interpreting F/G elevation
 as oxidative aDNA signal.
+
+---
+
+## Context-resolved damage blocks (JSON only)
+
+These blocks provide finer-grained, context-specific views of damage beyond
+the scalar channel statistics above. All are computed reference-free from raw
+FASTQ and are present in every `--json` output.
+
+### `deam_context_spectrum` — 16-channel trinucleotide C→T spectrum
+
+Reports the C→T terminal excess (terminal rate − interior rate) for each of
+the 16 N[C→T]N contexts. Channel order: `ACA ACC ACG ACT CCA CCC CCG CCT GCA GCC GCG GCT TCA TCC TCG TCT`.
+
+| Field | Description |
+|-------|-------------|
+| `channels` | Channel labels (string[16]) in the order used by all arrays |
+| `ct_5prime_excess[16]` | 5′ terminal C→T excess per context |
+| `ct_3prime_excess[16]` | 3′ terminal C→T excess per context |
+| `ga_3prime_rc_excess[16]` | 3′ G→A reverse-complement excess (independent check) |
+| `primary_arm` | `"5prime"` or `"3prime"` — which terminus dominates |
+| `sum_positive_excess` | Scalar sum of positive 5′ entries |
+
+The four CpG channels (next = G: ACG, CCG, GCG, TCG) are driven by
+5-methylcytosine deamination; the twelve non-CpG channels reflect unmethylated
+hydrolytic C→T. Comparing CpG vs non-CpG excess indicates methylation state
+of the source.
+
+### `deam_stratified_channels` — ancient vs modern damage strata
+
+Summarises methylation and depurination signals per deamination stratum.
+
+| Stratum | Reads selected |
+|---------|----------------|
+| `modern` | No terminal C→T at either end (stratum 0) |
+| `bulk` | All reads |
+| `ancient` | Maximum terminal C→T at both ends (stratum 4) |
+
+Per stratum: `n_reads`, `methylation_next_cond_logodds` (log-odds CpG-context
+enrichment among terminal C→T events; positive = methylated source),
+`depurination_index` (terminal A+G enrichment, Channel E, restricted to stratum).
+
+### `trinuc_spectrum_by_deam` — raw trinucleotide counts per stratum
+
+Raw context counts underlying `deam_context_spectrum`, split by deamination
+stratum. Shape: `[n_strata][64]` (64 = all trinucleotide contexts, indexed as
+`prev×16 + mid×4 + next`). Four arrays: `tri_5prime_terminal`,
+`tri_5prime_interior`, `tri_3prime_terminal`, `tri_3prime_interior`. Used to
+compute per-stratum excess rates for any context without EM.
+
+### `damage_channel_stats` — per-channel terminal/interior summary
+
+Reports terminal excess, interior fraction, exponential decay constant, and
+strand-balance (`coupled_balance`) for all 12 substitution channels at both
+5′ and 3′ ends. Useful for detecting terminal G→T enrichment relative to C→T:
+a `coupled_balance` ≫ 1 for the GT channel indicates a strand-asymmetric OxoG
+library-prep artefact (Costello 2013); values near 1 support in-situ oxidation.
+
+### `tetranuc_damage_rates` — 4-mer C→T and G→T context rates
+
+Extends to 4-mer resolution (prev + central + next1 + next2). Four keys:
+`ct_5prime`, `gt_5prime`, `ct_5prime_by_deam[5]`, `gt_5prime_by_deam[5]`.
+Context keys are 4-character strings `PGNN`. Per-context fields:
+`terminal_rate`, `interior_rate`, `excess`, `terminal_n`, `interior_n`.
+
+**Stratum-monotonicity test for G→T authenticity.** The `gt_5prime_by_deam`
+array (strata 0–4, where 4 = most damaged reads) should show monotonically
+increasing pool-weighted G→T excess if the signal is genuine ancient oxidation —
+because oxidised molecules co-occur with deaminated molecules in the ancient
+fraction. An OxoG library-prep artefact introduced during sonication produces
+G→T that is uncorrelated with deamination stratum and therefore gives a flat
+or non-monotone stratum profile.
+
+**GG-adjacent enrichment** (G→T elevated for 4-mer keys where prev = G or
+next1 = G) is the chemical fingerprint of one-electron guanine oxidation
+via oxidative hole-transport along the DNA helix, as distinct from diffuse
+free-radical damage which elevates all contexts uniformly.
