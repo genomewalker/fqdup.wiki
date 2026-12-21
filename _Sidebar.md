@@ -1,36 +1,30 @@
-**fqdup**
+**[fqdup](Home)**
 
-<details open>
-<summary>Getting started</summary>
+[Installation](Installation) · [Usage](Usage)
 
-- [Home](Home)
-- [Installation](Installation)
-- [Usage](Usage)
+**Paired-end merging**
 
-</details>
+- [Run fqdup merge](Merge)
+- [Overlap, consensus and trimming](Merge-algorithm)
+- [Benchmarks across 11 programs](Merge-benchmarks)
 
-<details open>
-<summary>Subcommands</summary>
+**Other commands**
 
-- [fqdup extend](Extend)
-- [fqdup damage](Damage)
-- [fqdup derep_pairs](Derep-Pairs)
-- [fqdup derep](Derep)
+- [profile](Damage)
+- [trim](Trim)
+- [split](Split)
+- [sort](Sort)
+- [extend](Extend)
+- [derep](Derep)
+- [view](View)
+- [gen](Gen)
 
-</details>
-
-<details open>
-<summary>Concepts</summary>
+**Methods and formats**
 
 - [Algorithm](Algorithm)
-- [Damage-Aware Deduplication](Damage-Aware-Deduplication)
-- [PCR Error Correction](PCR-Error-Correction)
-
-</details>
-
-<details open>
-<summary>Reference</summary>
-
+- [Damage-aware deduplication](Damage-Aware-Deduplication)
+- [PCR error correction](PCR-Error-Correction)
+- [Cluster format](cluster-format)
 - [Performance](Performance)
 
-</details>
+[Source code](https://github.com/genomewalker/fqdup)

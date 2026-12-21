@@ -4,27 +4,42 @@
 
 `fqdup profile` profiles ancient DNA deamination damage and computes the
 per-position mask that would be applied by `fqdup extend` and `fqdup derep
---collapse-damage`. It is a standalone diagnostic command, run it before the
+--damage collapse`. It is a standalone diagnostic command, run it before the
 full pipeline to inspect the damage profile, verify that library-type
-auto-detection is correct, and decide whether `--collapse-damage` is warranted.
+auto-detection is correct, and decide whether `--damage collapse` is warranted.
 
 ---
 
 ## Usage
 
 ```bash
-fqdup profile -i FILE [options]
+fqdup profile (-i FILE | -1 R1.fq -2 R2.fq) [options]
 ```
+
+`-i` and `-1`/`-2` can be combined: the merged stream carries both termini and
+the raw pairs add extra 5'/3' depth, finalized as separate accumulators (not
+pooled). At least one input mode is required.
 
 ### Options
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `-i FILE` | Input FASTQ (.gz or plain) | required |
+| `-i FILE` | Single-end / merged input FASTQ (.gz or plain) | - |
+| `-1 FILE -2 FILE` | Paired-end raw (un-merged) reads; R1 contributes 5' counters, complement-mapped R2 contributes 3' counters | - |
 | `-p N` | Worker threads | all cores |
-| `--library-type auto\|ds\|ss` | Override library-type auto-detection | auto |
+| `--library-type auto\|ds\|ss` | Library type for 3'-end interpretation | auto |
 | `--mask-threshold FLOAT` | Mask positions where excess P(deam) > T | 0.05 |
 | `--tsv FILE` | Write per-position frequency table as TSV | - |
+| `--json FILE` | Write the full damage profile as JSON | - |
+| `--json-level summary\|standard\|full` | JSON output verbosity | standard |
+| `--html FILE` | Write an interactive damage report as self-contained HTML | - |
+| `--count-table-json FILE` | Write Layer-0 stop-channel count tables as JSONL | - |
+| `--length-bins SPEC` | Length-stratified damage: `auto`, `N` (quantile bins), or `e1,e2,...` (explicit edges) | off |
+| `--adapter-scan-reads N` | Reads sampled (single-threaded) for adapter-stub detection | 1000000 (0=all) |
+| `--damage-json-out FILE` | Write the scalar damage model for `fqdup split --damage-json` | - |
+| `--model-bin-out FILE` | Write the full split model (binary) for `fqdup split --model-bin` | - |
+| `--subst-in FILE` | Load an external `.bsubst` count file (repeatable) | - |
+| `--no-oxog` | Disable the 8-oxoG oxidative-damage channel (merged/`-i` input only) | oxoG on |
 
 ---
 
@@ -94,7 +109,7 @@ table.
 ### Human-readable report
 
 ```
-=== fqdup profile ===
+=== fqdup damage ===
 Input:   merged.fq.gz
 Threads: 16
 Reads:   5,582,073 scanned
@@ -102,6 +117,8 @@ Length:  min=30  mean=91.2  max=150
 
 Library: DS (auto-detected)
   BIC  bias=0.0  DS=125432.1  SS=42.0  SS_full=89.3
+  winner=DS  second=SS_full  margin=125342.8
+  post p_ds=1.000  p_ss=0.000  p_bias=0.000  p_winner=1.000
   fit  CT5_amp=0.1928  ΔBIC=125432.1  GA3_amp=0.0403  ΔBIC=1248.7  GA0_amp=0.0201  ΔBIC=22.3  CT3_amp=0.0012  ΔBIC=0.1
   5' terminal shift: +0.0193  (z=18.4)
   3' terminal shift: +0.0040  (z=3.9)
@@ -120,15 +137,21 @@ pos  5'_CT   5'_GA   3'_GA
   ...
 ```
 
+The banner reads `=== fqdup damage ===` regardless of the `profile` subcommand
+name — a leftover from the tool's pre-rename internals, not a typo in your
+invocation.
+
 Fields:
 
 - **Library**, DS or SS, auto-detected or forced. Composition-bias warnings are printed if the read-end base composition makes library-type detection unreliable.
 - **BIC**, BIC scores for the null model (bias), DS, SS, and SS-full (diagnostic). Higher means better fit.
+- **winner / second / margin**, The two best-scoring models by BIC and the gap between them; `[artifact-contaminated: ...]` is appended when the library-artifact checks flag the winner.
+- **post p\_ds / p\_ss / p\_bias / p\_winner**, Posterior model probabilities; `[low confidence]` when `p_winner` is below the classifier's confidence threshold.
 - **fit**, Amplitude and ΔBIC for each of the four biological channels.
 - **terminal shift / z-score**, Observed minus background T/(T+C) or A/(A+G) at the terminal positions; the z-score indicates significance.
 - **d_max / lambda / bg**, Exponential decay parameters for each end, and the combined d_max (the larger of the two, used as the aggregate damage indicator).
 - **\[validated\] / \[mixture\] / \[ARTIFACT\]**, Additional flags from the libtaph classifier. `[ARTIFACT]` signals the damage pattern is inconsistent with genuine ancient DNA.
-- **Mask threshold**, Which positions exceed the threshold and would be masked in `fqdup extend` / `fqdup derep --collapse-damage`.
+- **Mask threshold**, Which positions exceed the threshold and would be masked in `fqdup extend` / `fqdup derep --damage collapse`.
 - **Per-position table**, Observed T/(T+C) and A/(A+G) frequencies at each of the first 15 positions; `*` marks masked positions.
 - **adapter stubs** (when detected), Per-end read fraction over all reads:
   `adapter stubs: 5'=CTCTTC (1.2% of reads) 3'=TTTCCC (1.6% of reads)`.
@@ -219,7 +242,7 @@ The `--json` output also includes a `damage_types` array with one entry per chan
 ## Ancient fraction estimation (JSON only)
 
 `fqdup profile --json` includes an `ancient_fraction` block when bulk d_max > 0.01.
-It decomposes reads into a damaged (ancient) and undamaged (modern) class using
+It decomposes reads into a damaged and non-damaged class using
 a soft-EM approach rather than a hard LLR threshold.
 
 ### Method
@@ -229,7 +252,7 @@ rates. Instead of hard-classifying reads at LLR > 0, each read contributes to
 the fraction accumulators with a **posterior weight**:
 
 ```
-P(ancient | read) = sigmoid(LLR + log(π / (1 − π)))
+P(damaged | read) = sigmoid(LLR + log(π / (1 − π)))
 ```
 
 where π is a prior estimate derived from the ratio of bulk d_max to the
@@ -238,7 +261,7 @@ terminal positions for both 5′ and 3′ accumulators.
 
 The result is that at **high endogenous fractions** (high PPV), soft-EM and
 hard-call estimates agree closely. At **low endogenous fractions** where the
-hard-call ancient pool is dominated by false positives, soft-EM yields a
+hard-call damaged pool is dominated by false positives, soft-EM yields a
 lower, more accurate π and d_max.
 
 ### JSON fields
@@ -264,7 +287,7 @@ lower, more accurate π and d_max.
 
 | Field | Description |
 |-------|-------------|
-| `fraction` | Soft-EM π (posterior-weighted ancient fraction) |
+| `fraction` | Soft-EM π (posterior-weighted damaged fraction) |
 | `n_reads` | Hard-call read count (LLR > 0) |
 | `d_max_5prime` | Soft-EM d_max at 5′ terminus |
 | `d_max_5prime_fit` | WLS+IRLS exponential fit d_max on per-position rates |
@@ -279,7 +302,7 @@ pos-0 artifact and insufficient gradient across positions 1–7).
 ## Typical workflow
 
 Run `fqdup profile` first to inspect the profile before committing to
-`--collapse-damage`:
+`--damage collapse`:
 
 ```bash
 fqdup profile -i merged.fq.gz --tsv damage_profile.tsv
@@ -288,7 +311,7 @@ fqdup profile -i merged.fq.gz --tsv damage_profile.tsv
 Then use the output to decide:
 
 1. **d_max_5 < 0.02 and d_max_3 < 0.02**, no meaningful damage; skip
-   `--collapse-damage` in `fqdup derep` entirely.
+   `--damage collapse` in `fqdup derep` entirely.
 
 2. **Library type looks wrong**, override with `--library-type ds|ss` in
    `fqdup profile` first to confirm, then pass the same flag to `fqdup extend`
@@ -305,6 +328,7 @@ Then use the output to decide:
 ```bash
 fqdup derep \
   -i nonext.deduped.fq.gz -o nonext.final.fq.gz \
+  --min-length 30 \
   --damage-dmax5 0.193 --damage-lambda5 0.246 \
   --damage-dmax3 0.040 --damage-lambda3 0.069 \
   --mask-threshold 0.05
