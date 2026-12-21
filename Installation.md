@@ -1,6 +1,8 @@
 # Installation
 
-> These instructions cover [fqdup 64b7289](https://github.com/genomewalker/fqdup/tree/64b7289bc3ee0645ec8e5f66cfda9983aab257b5). Building from source requires libtaph `151c056`. That revision is pending publication. A checkout of the current public libtaph default branch cannot replace it.
+This guide covers [fqdup 64b7289](https://github.com/genomewalker/fqdup/tree/64b7289bc3ee0645ec8e5f66cfda9983aab257b5)
+with [libtaph 151c056](https://github.com/genomewalker/libtaph/tree/151c0564f34621c37c35951d426de1ce6ce39fad).
+For another fqdup revision, use the commit recorded in its `LIBTAPH_PIN` file.
 
 ## Requirements
 
