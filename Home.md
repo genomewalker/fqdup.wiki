@@ -1,5 +1,7 @@
 # fqdup
 
+> The [Balanced Ends release candidate](https://github.com/genomewalker/fqdup/tree/64b7289bc3ee0645ec8e5f66cfda9983aab257b5) includes the merger and CLI described here. See [installation](Installation) for the required dependency revision.
+
 Merge, profile and deduplicate ancient DNA reads. Start with [[Merge]]
 for paired FASTQ or [[Usage]] for previously merged reads.
 

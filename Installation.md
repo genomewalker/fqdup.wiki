@@ -1,5 +1,7 @@
 # Installation
 
+> These instructions cover [fqdup 64b7289](https://github.com/genomewalker/fqdup/tree/64b7289bc3ee0645ec8e5f66cfda9983aab257b5). Building from source requires libtaph `151c056`. That revision is pending publication. A checkout of the current public libtaph default branch cannot replace it.
+
 ## Requirements
 
 ### Balanced Ends package
