@@ -8,7 +8,7 @@ invocation per library. Other reads in that library can affect uncertain
 calls and trim boundaries, so merging independent chunks and concatenating
 the results can change the output.
 
-This guide covers Balanced Ends `57aaa2e94653c07d`. Check the installed
+This guide covers Balanced Ends `13a0b3cd9bd70204`. Check the installed
 version before reproducing a result.
 
 ## Run one library

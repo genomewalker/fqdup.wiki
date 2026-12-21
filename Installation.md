@@ -15,9 +15,8 @@ bin/fqdup merge --check
 bin/fqdup merge --version
 ```
 
-The [merge guide](Merge) and [benchmark](Merge-benchmarks)
-describe `balanced-ends 57aaa2e94653c07d`. The CLI locates the merger
-relative to `/proc/self/exe`. Keep `fqdup-balanced-57aaa2e94653c07d/`
+The [merge guide](Merge) describes `balanced-ends 13a0b3cd9bd70204`. The CLI locates the merger
+relative to `/proc/self/exe`. Keep `fqdup-balanced-13a0b3cd9bd70204/`
 beside the executable when copying an installation.
 
 ### Required for a source build

@@ -1,6 +1,6 @@
 # Paired-end merge benchmarks
 
-[Run fqdup merge](Merge) · [How it works](Merge-algorithm) · [Per-library counts](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/evidence/scores.tsv)
+[Run fqdup merge](Merge) · [How it works](Merge-algorithm) · [Per-library counts](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/evidence/scores.tsv)
 
 **fqdup reconstructed 349,380 of 361,652 target fragments exactly** on
 four simulated ancient DNA libraries. It made 3,008 more exact merges
@@ -15,6 +15,10 @@ retained at least 14,646 adapter bases in unmerged reads.
 The [speed and memory measurements](#speed-and-memory) use real
 libraries. Only fqdup and AdapterRemoval 3 have directly comparable
 production timings in that experiment.
+
+The public package `13a0b3cd9bd70204` removes local library and source paths
+from the frozen helpers. The executable code sections are unchanged.
+The results below refer to the original benchmark build `57aaa2e94653c07d`.
 
 ## Fragment recovery
 
@@ -154,7 +158,7 @@ This was a new draw from familiar simulation profiles. The model and
 settings were fixed before generation. The simulator checks covered
 120.8 million input bases and found no coordinate or truth-base mismatches.
 There were no simulated indels. Copies within a library can be related.
-On a separate [repeat-rich development panel](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/dev/paired.tsv)
+On a separate [repeat-rich development panel](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/dev/paired.tsv)
 of 400,000 pairs, the same merger made 5,757 false joins and 2,661
 wrong-length merges. The zero counts on
 holdout M should not be extrapolated to repetitive libraries.
@@ -217,15 +221,15 @@ default length and N filters. The raw tables call the untrimmed profile
 
 ## Check the numbers
 
-The [per-library table](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/evidence/scores.tsv)
+The [per-library table](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/evidence/scores.tsv)
 contains all 84 results. `fqdup56` is the current merger and `fqdup`
-is the control. In the [plain](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/real/plain.tsv),
-[gzip](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/real/gzip.tsv) and
-[memory](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/real/memory.tsv) tables, `bundle`
+is the control. In the [plain](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/real/plain.tsv),
+[gzip](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/real/gzip.tsv) and
+[memory](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/real/memory.tsv) tables, `bundle`
 is the current merger. `scan` is a development build, separate from the
 accuracy control.
 
-From the repository root, rebuild the [archived tables](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/RESULTS.md)
+From the repository root, rebuild the [archived tables](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/RESULTS.md)
 with Ruby and the CSV library. This compares the aggregates without
 rerunning the tools or downloading reads.
 
@@ -234,10 +238,10 @@ cd benchmarks/merge/holdout-m
 ruby tables.rb | diff -u RESULTS.md -
 ```
 
-The [protocol](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/protocol/protocol.md) specifies
+The [protocol](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/protocol/protocol.md) specifies
 the acceptance criteria against the earlier control. The
-[tool commands](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/protocol/predict),
-[channel mappings](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/protocol/score-all.rb)
-and [scorer](https://github.com/genomewalker/fqdup/blob/08a33b7e1431749e2d572554b76d7fad862d2b7b/benchmarks/merge/holdout-m/protocol/score.rb) document
+[tool commands](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/protocol/predict),
+[channel mappings](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/protocol/score-all.rb)
+and [scorer](https://github.com/genomewalker/fqdup/blob/64b7289bc3ee0645ec8e5f66cfda9983aab257b5/benchmarks/merge/holdout-m/protocol/score.rb) document
 how the counts were obtained. Repeating the original experiment requires
 the simulator, quality profiles, pinned tools and input reads.
